@@ -37,6 +37,16 @@ export interface CouponResult {
   description: string;
 }
 
+/**
+ * Atomically uses up one redemption of a coupon. The usage limit is checked inside the UPDATE itself, so two
+ * customers checking out at the same moment can never push a limited coupon past its limit.
+ * Returns false if the coupon has no redemptions left.
+ */
+export async function claimCoupon(tx: Prisma.TransactionClient, code: string): Promise<boolean> {
+  const changed = await tx.$executeRaw`UPDATE \`Coupon\` SET \`usedCount\` = \`usedCount\` + 1 WHERE \`code\` = ${code} AND (\`maxUses\` IS NULL OR \`usedCount\` < \`maxUses\`)`;
+  return changed > 0;
+}
+
 /** Validates a coupon against a subtotal. Throws AppError with a customer-friendly message if invalid. */
 export async function evaluateCoupon(rawCode: string, subtotalPaise: number): Promise<CouponResult> {
   const code = rawCode.trim().toUpperCase();
@@ -162,7 +172,9 @@ async function markOrderPaidTx(orderId: string, info: PaymentInfo): Promise<bool
       }
 
       if (order.couponCode) {
-        await tx.coupon.updateMany({ where: { code: order.couponCode }, data: { usedCount: { increment: 1 } } });
+        // Payment is already taken, so never fail the order here - just never count past the limit.
+        const claimed = await claimCoupon(tx, order.couponCode);
+        if (!claimed) console.warn(`⚠️ Order ${order.orderNumber} paid with coupon ${order.couponCode} after it reached its usage limit`);
       }
 
       if (order.cartId) {

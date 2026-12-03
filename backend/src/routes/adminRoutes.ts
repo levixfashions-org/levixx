@@ -67,6 +67,7 @@ router.put('/settings', h(admin.updateAdminStoreSettings));
 
 router.get('/discounts', h(admin.getAdminDiscounts));
 router.post('/discounts', h(admin.createAdminDiscount));
+router.patch('/discounts/:id', h(admin.updateAdminDiscount));
 router.patch('/discounts/:id/toggle', h(admin.toggleAdminDiscount));
 router.delete('/discounts/:id', h(admin.deleteAdminDiscount));
 

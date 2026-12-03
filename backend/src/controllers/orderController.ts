@@ -10,7 +10,7 @@ import { INSTAGRAM_RE, normalizeInstagram } from '../utils/instagram.js';
 import { formatCart, getAnonymousToken, imageForColor, resolveCart } from './cartController.js';
 import { calculateShippingPaise, getSettings } from '../services/store.js';
 import { returnInfo } from './returnsController.js';
-import { evaluateCoupon, formatAddress, generateAccessKey, generateOrderNumber, notifyOrder, safeEqual } from '../services/orders.js';
+import { claimCoupon, evaluateCoupon, formatAddress, generateAccessKey, generateOrderNumber, notifyOrder, safeEqual } from '../services/orders.js';
 
 const createOrderSchema = z.object({
   customerEmail: z.string().trim().toLowerCase().email('Enter a valid email address'),
@@ -177,7 +177,9 @@ export async function createOrder(req: Request, res: Response) {
             throw new AppError(`${row.productName} (${[row.color, row.size].filter(Boolean).join(' / ')}) just sold out. Please update your bag.`, 409);
           }
         }
-        if (couponCode) await tx.coupon.updateMany({ where: { code: couponCode }, data: { usedCount: { increment: 1 } } });
+        if (couponCode && !(await claimCoupon(tx, couponCode))) {
+          throw new AppError('This coupon has reached its usage limit', 400);
+        }
         await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
         return created;
       },

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { apiClient, DiscountCode } from '../../services/api';
 import { AdminNav } from '../../components/admin/AdminNav';
-import { Plus, Trash2, Tag, Percent, Check, X, Copy, CheckCircle2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, Tag, Percent, Check, X, Copy, CheckCircle2 } from 'lucide-react';
 
 export const AdminDiscountsPage: React.FC = () => {
   const { user, isAdmin, loading: authLoading } = useAuth();
@@ -23,6 +23,8 @@ export const AdminDiscountsPage: React.FC = () => {
   const [maxDiscountINR, setMaxDiscountINR] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [maxUses, setMaxUses] = useState(''); // empty = unlimited
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const loadDiscounts = async () => {
     try {
@@ -54,6 +56,21 @@ export const AdminDiscountsPage: React.FC = () => {
     setMinOrderINR('1999');
     setExpiresAt('');
     setIsActive(true);
+    setMaxUses('');
+    setEditingId(null);
+    setShowModal(true);
+  };
+
+  const handleOpenEdit = (d: DiscountCode) => {
+    setEditingId(d.id);
+    setCode(d.code);
+    setType(d.type);
+    setValue(String(d.value));
+    setMaxDiscountINR(d.maxDiscountPaise ? String(d.maxDiscountPaise / 100) : '');
+    setMinOrderINR(String(d.minOrderPaise / 100));
+    setExpiresAt(d.expiresAt || '');
+    setIsActive(d.isActive);
+    setMaxUses(d.maxUses ? String(d.maxUses) : '');
     setShowModal(true);
   };
 
@@ -80,17 +97,22 @@ export const AdminDiscountsPage: React.FC = () => {
     if (!code.trim()) return;
     setSaving(true);
     try {
-      await apiClient.post('/admin/discounts', {
-        code: code.trim().toUpperCase(),
-        type,
+      const limit = parseInt(maxUses, 10);
+      const payload = {
         value: parseFloat(value),
         minOrderINR: parseFloat(minOrderINR) || 0,
         maxDiscountINR: type === 'PERCENTAGE' && parseFloat(maxDiscountINR) > 0 ? parseFloat(maxDiscountINR) : null,
         expiresAt,
-        isActive
-      });
+        isActive,
+        maxUses: limit > 0 ? limit : null // null = unlimited
+      };
+      if (editingId) {
+        await apiClient.patch(`/admin/discounts/${editingId}`, payload);
+      } else {
+        await apiClient.post('/admin/discounts', { code: code.trim().toUpperCase(), type, ...payload });
+      }
       setShowModal(false);
-      setActionMsg(`✓ Promo code "${code.toUpperCase()}" created successfully!`);
+      setActionMsg(`✓ Promo code "${code.toUpperCase()}" ${editingId ? 'updated' : 'created'} successfully!`);
       await loadDiscounts();
       setTimeout(() => setActionMsg(null), 4000);
     } catch (err: any) {
@@ -210,6 +232,7 @@ export const AdminDiscountsPage: React.FC = () => {
                   <th className="py-3 px-4">Benefit</th>
                   <th className="py-3 px-4">Min. Cart Requirement</th>
                   <th className="py-3 px-4">Valid Until</th>
+                  <th className="py-3 px-4">Usage</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -246,7 +269,16 @@ export const AdminDiscountsPage: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4 font-mono text-neutral-500">
                       {d.expiresAt ? `Expires ${d.expiresAt}` : 'No expiry'}
-                      {typeof d.usedCount === 'number' ? ` • Used ${d.usedCount}×` : ''}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono">
+                      {d.maxUses ? (
+                        <span className={(d.usedCount ?? 0) >= d.maxUses ? 'text-red-600 font-bold' : 'text-neutral-800'}>
+                          {d.usedCount ?? 0} / {d.maxUses} used
+                          {(d.usedCount ?? 0) >= d.maxUses ? ' · FULL' : ''}
+                        </span>
+                      ) : (
+                        <span className="text-neutral-500">{d.usedCount ?? 0} used · unlimited</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4">
                       <button
@@ -260,7 +292,14 @@ export const AdminDiscountsPage: React.FC = () => {
                         {d.isActive ? 'Active' : 'Disabled'}
                       </button>
                     </td>
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
+                      <button
+                        onClick={() => handleOpenEdit(d)}
+                        className="p-1.5 border border-black/20 hover:border-black text-neutral-600 hover:bg-black hover:text-white transition-colors"
+                        title="Edit usage limit / details"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         onClick={() => handleDelete(d.id, d.code)}
                         className="p-1.5 border border-black/20 hover:border-red-600 text-neutral-600 hover:bg-red-600 hover:text-white transition-colors"
@@ -287,7 +326,7 @@ export const AdminDiscountsPage: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Tag className="w-4 h-4 text-[#FF5400]" />
                 <h3 className="font-display font-black text-lg uppercase tracking-tight text-black">
-                  Create Promo Code
+                  {editingId ? 'Edit Promo Code' : 'Create Promo Code'}
                 </h3>
               </div>
               <button onClick={() => setShowModal(false)} className="text-neutral-400 hover:text-black">
@@ -304,6 +343,7 @@ export const AdminDiscountsPage: React.FC = () => {
                   type="text"
                   required
                   value={code}
+                  disabled={!!editingId}
                   onChange={(e) => setCode(e.target.value.toUpperCase())}
                   placeholder="e.g. LEVIX20"
                   className="w-full border border-black/20 p-2.5 font-mono uppercase font-bold tracking-wider focus:border-black focus:outline-none"
@@ -317,6 +357,7 @@ export const AdminDiscountsPage: React.FC = () => {
                   </label>
                   <select
                     value={type}
+                    disabled={!!editingId}
                     onChange={(e) => setType(e.target.value as any)}
                     className="w-full border border-black/20 p-2.5 font-bold uppercase focus:border-black focus:outline-none bg-white"
                   >
@@ -390,6 +431,26 @@ export const AdminDiscountsPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="bg-blue-50 border border-blue-200 p-3">
+                <label className="block uppercase font-bold text-neutral-700 tracking-wider mb-1">
+                  Total times this code can be used — optional
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={maxUses}
+                  onChange={(e) => setMaxUses(e.target.value)}
+                  placeholder="e.g. 2  (leave empty for unlimited)"
+                  className="w-full border border-black/20 p-2.5 font-mono font-bold bg-white focus:border-black focus:outline-none"
+                />
+                <p className="text-[10.5px] text-neutral-600 mt-1">
+                  {parseInt(maxUses, 10) > 0
+                    ? `After ${parseInt(maxUses, 10)} order${parseInt(maxUses, 10) === 1 ? '' : 's'} use this code, it stops working for everyone.`
+                    : 'Unlimited — anyone with the code can use it any number of times.'}
+                </p>
+              </div>
+
               <div className="flex items-center space-x-2 pt-2">
                 <input
                   type="checkbox"
@@ -417,7 +478,7 @@ export const AdminDiscountsPage: React.FC = () => {
                   className="px-5 py-2 bg-black hover:bg-neutral-800 text-white uppercase font-bold text-xs tracking-wider flex items-center gap-1.5 shadow-sm"
                 >
                   <Check className="w-4 h-4 text-[#FF5400]" />
-                  <span>{saving ? 'Saving...' : 'Publish Coupon'}</span>
+                  <span>{saving ? 'Saving...' : editingId ? 'Save Changes' : 'Publish Coupon'}</span>
                 </button>
               </div>
             </form>

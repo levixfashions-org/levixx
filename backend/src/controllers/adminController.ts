@@ -688,6 +688,47 @@ export async function createAdminDiscount(req: Request, res: Response) {
   res.status(201).json({ success: true, discount: toDiscountDto(coupon) });
 }
 
+const discountUpdateSchema = z.object({
+  value: z.coerce.number().positive().optional(),
+  minOrderINR: z.coerce.number().min(0).optional(),
+  maxDiscountINR: z.coerce.number().min(0).max(1000000).optional().nullable(),
+  expiresAt: z.string().optional().or(z.literal('')),
+  isActive: z.boolean().optional(),
+  // null / empty = unlimited
+  maxUses: z.coerce.number().int().positive().optional().nullable()
+});
+
+/** Edit an existing code (usage limit, value, minimum order, expiry). The code text itself is not editable. */
+export async function updateAdminDiscount(req: Request, res: Response) {
+  const coupon = await prisma.coupon.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
+  if (!coupon) throw new AppError('Discount code not found', 404);
+  const raw = req.body || {};
+  if (raw.maxUses === '') raw.maxUses = null;
+  const data = discountUpdateSchema.parse(raw);
+  const patch: Record<string, any> = {};
+  if (data.value !== undefined) {
+    if (coupon.discountType === DiscountType.PERCENTAGE && data.value > 90) throw new AppError('Percentage discount cannot be more than 90%', 400);
+    patch.discountValue = coupon.discountType === DiscountType.FIXED ? Math.round(data.value * 100) : Math.round(data.value);
+  }
+  if (data.minOrderINR !== undefined) patch.minOrderPaise = Math.round(data.minOrderINR * 100);
+  if (data.maxDiscountINR !== undefined && coupon.discountType === DiscountType.PERCENTAGE) {
+    patch.maxDiscountPaise = data.maxDiscountINR && data.maxDiscountINR > 0 ? Math.round(data.maxDiscountINR * 100) : null;
+  }
+  if (data.expiresAt !== undefined) {
+    if (data.expiresAt) {
+      const d = new Date(`${data.expiresAt}T23:59:59+05:30`);
+      if (isNaN(d.getTime())) throw new AppError('Invalid expiry date', 400);
+      patch.validUntil = d;
+    } else {
+      patch.validUntil = null;
+    }
+  }
+  if (data.isActive !== undefined) patch.isActive = data.isActive;
+  if (data.maxUses !== undefined) patch.maxUses = data.maxUses;
+  const updated = await prisma.coupon.update({ where: { id: coupon.id }, data: patch });
+  res.json({ success: true, discount: toDiscountDto(updated) });
+}
+
 export async function toggleAdminDiscount(req: Request, res: Response) {
   const coupon = await prisma.coupon.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
   if (!coupon) throw new AppError('Discount code not found', 404);

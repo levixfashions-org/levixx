@@ -953,6 +953,10 @@ function safeEqual(a, b) {
   const bb = Buffer.from(b);
   return ab.length === bb.length && import_crypto3.default.timingSafeEqual(ab, bb);
 }
+async function claimCoupon(tx, code) {
+  const changed = await tx.$executeRaw`UPDATE \`Coupon\` SET \`usedCount\` = \`usedCount\` + 1 WHERE \`code\` = ${code} AND (\`maxUses\` IS NULL OR \`usedCount\` < \`maxUses\`)`;
+  return changed > 0;
+}
 async function evaluateCoupon(rawCode, subtotalPaise) {
   const code = rawCode.trim().toUpperCase();
   if (!code) throw new AppError("Enter a coupon code", 400);
@@ -1044,7 +1048,8 @@ async function markOrderPaidTx(orderId, info) {
         });
       }
       if (order.couponCode) {
-        await tx.coupon.updateMany({ where: { code: order.couponCode }, data: { usedCount: { increment: 1 } } });
+        const claimed = await claimCoupon(tx, order.couponCode);
+        if (!claimed) console.warn(`\u26A0\uFE0F Order ${order.orderNumber} paid with coupon ${order.couponCode} after it reached its usage limit`);
       }
       if (order.cartId) {
         await tx.cartItem.deleteMany({ where: { cartId: order.cartId } });
@@ -3065,7 +3070,9 @@ async function createOrder(req, res) {
             throw new AppError(`${row.productName} (${[row.color, row.size].filter(Boolean).join(" / ")}) just sold out. Please update your bag.`, 409);
           }
         }
-        if (couponCode) await tx.coupon.updateMany({ where: { code: couponCode }, data: { usedCount: { increment: 1 } } });
+        if (couponCode && !await claimCoupon(tx, couponCode)) {
+          throw new AppError("This coupon has reached its usage limit", 400);
+        }
         await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
         return created;
       },
@@ -4022,6 +4029,44 @@ async function createAdminDiscount(req, res) {
   });
   res.status(201).json({ success: true, discount: toDiscountDto(coupon) });
 }
+var discountUpdateSchema = import_zod10.z.object({
+  value: import_zod10.z.coerce.number().positive().optional(),
+  minOrderINR: import_zod10.z.coerce.number().min(0).optional(),
+  maxDiscountINR: import_zod10.z.coerce.number().min(0).max(1e6).optional().nullable(),
+  expiresAt: import_zod10.z.string().optional().or(import_zod10.z.literal("")),
+  isActive: import_zod10.z.boolean().optional(),
+  // null / empty = unlimited
+  maxUses: import_zod10.z.coerce.number().int().positive().optional().nullable()
+});
+async function updateAdminDiscount(req, res) {
+  const coupon = await prisma.coupon.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
+  if (!coupon) throw new AppError("Discount code not found", 404);
+  const raw = req.body || {};
+  if (raw.maxUses === "") raw.maxUses = null;
+  const data2 = discountUpdateSchema.parse(raw);
+  const patch = {};
+  if (data2.value !== void 0) {
+    if (coupon.discountType === import_client10.DiscountType.PERCENTAGE && data2.value > 90) throw new AppError("Percentage discount cannot be more than 90%", 400);
+    patch.discountValue = coupon.discountType === import_client10.DiscountType.FIXED ? Math.round(data2.value * 100) : Math.round(data2.value);
+  }
+  if (data2.minOrderINR !== void 0) patch.minOrderPaise = Math.round(data2.minOrderINR * 100);
+  if (data2.maxDiscountINR !== void 0 && coupon.discountType === import_client10.DiscountType.PERCENTAGE) {
+    patch.maxDiscountPaise = data2.maxDiscountINR && data2.maxDiscountINR > 0 ? Math.round(data2.maxDiscountINR * 100) : null;
+  }
+  if (data2.expiresAt !== void 0) {
+    if (data2.expiresAt) {
+      const d = /* @__PURE__ */ new Date(`${data2.expiresAt}T23:59:59+05:30`);
+      if (isNaN(d.getTime())) throw new AppError("Invalid expiry date", 400);
+      patch.validUntil = d;
+    } else {
+      patch.validUntil = null;
+    }
+  }
+  if (data2.isActive !== void 0) patch.isActive = data2.isActive;
+  if (data2.maxUses !== void 0) patch.maxUses = data2.maxUses;
+  const updated = await prisma.coupon.update({ where: { id: coupon.id }, data: patch });
+  res.json({ success: true, discount: toDiscountDto(updated) });
+}
 async function toggleAdminDiscount(req, res) {
   const coupon = await prisma.coupon.findFirst({ where: { OR: [{ id: req.params.id }, { code: req.params.id }] } });
   if (!coupon) throw new AppError("Discount code not found", 404);
@@ -4419,6 +4464,7 @@ router7.post("/settings", asyncHandler(updateAdminStoreSettings));
 router7.put("/settings", asyncHandler(updateAdminStoreSettings));
 router7.get("/discounts", asyncHandler(getAdminDiscounts));
 router7.post("/discounts", asyncHandler(createAdminDiscount));
+router7.patch("/discounts/:id", asyncHandler(updateAdminDiscount));
 router7.patch("/discounts/:id/toggle", asyncHandler(toggleAdminDiscount));
 router7.delete("/discounts/:id", asyncHandler(deleteAdminDiscount));
 router7.get("/subscribers", asyncHandler(exportSubscribers));
