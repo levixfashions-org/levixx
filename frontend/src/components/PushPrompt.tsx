@@ -44,8 +44,8 @@ export const PushPrompt: React.FC = () => {
       if (!blocked) {
         setShow(true);
         clearInterval(timer);
-      } else if (tries > 40) clearInterval(timer);
-    }, inApp ? 6000 : 15000);
+      } else if (tries > 120) clearInterval(timer);
+    }, inApp ? 2500 : 8000);
     return () => clearInterval(timer);
   }, []);
 

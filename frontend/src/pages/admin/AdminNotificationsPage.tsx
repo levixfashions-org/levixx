@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, Send, Smartphone, Monitor, Apple, Users, CheckCircle2, AlertTriangle, FlaskConical } from 'lucide-react';
+import { Bell, Send, Smartphone, Monitor, Apple, Users, CheckCircle2, AlertTriangle, FlaskConical, RefreshCw } from 'lucide-react';
 import { AdminNav } from '../../components/admin/AdminNav';
 import { ImageUploader } from '../../components/admin/ImageUploader';
 import { apiClient } from '../../services/api';
@@ -73,10 +73,37 @@ export const AdminNotificationsPage: React.FC = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [myDeviceOn, setMyDeviceOn] = useState(false);
 
+  const [refreshing, setRefreshing] = useState(false);
+
   const load = async () => {
     const res = await apiClient.get<Overview>('/admin/push');
     setData(res.data);
   };
+
+  // Manual refresh button.
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } catch (e: any) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  // New subscribers show up on their own: re-check every 10 s while this tab is open, and as soon as you come back to it.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') load().catch(() => undefined);
+    };
+    const timer = window.setInterval(tick, 10000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
 
   useEffect(() => {
     load().catch((e) => setMsg({ ok: false, text: e.message }));
@@ -186,7 +213,18 @@ export const AdminNotificationsPage: React.FC = () => {
         {data?.devices && data.devices.length > 0 && (
           <div className="bg-white border border-black/10">
             <div className="px-4 py-3 border-b border-black/10 flex items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider">Subscribed devices</p>
+              <div className="flex items-center gap-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider">Subscribed devices</p>
+                <button
+                  onClick={refresh}
+                  disabled={refreshing}
+                  className="flex items-center gap-1 px-2 py-1 border border-black/20 hover:border-black text-[10px] font-bold uppercase tracking-wider disabled:opacity-60"
+                  title="Reload the list now (it also updates every 10 seconds)"
+                >
+                  <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
               <p className="text-[11px] text-neutral-500">“Working” = Apple / Google accepted the last notification for that device.</p>
             </div>
             <div className="overflow-x-auto">
